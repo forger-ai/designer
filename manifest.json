@@ -1,0 +1,131 @@
+{
+  "name": "designer",
+  "version": "0.1.0",
+  "description": "Local creative workspace for HTML-based images, presentations, and animations with project memory, assets, and Forger agent conversations.",
+  "changelog": [
+    {
+      "version": "0.1.0",
+      "summary": "Initial Designer app.",
+      "changes": [
+        "Adds local projects with notes, assets, linked agent conversations, and generated HTML content.",
+        "Supports image, presentation, and animation content backed by editable global and slide parameters.",
+        "Models presentations as 1920x1080 decks with individually editable HTML slides and present mode.",
+        "Declares a Designer project agent and app MCP tools for structured agent edits.",
+        "Stores assets in private app storage and serves them through app-controlled URLs.",
+        "Exports image content as PNG, presentation content as PDF, and animation content as WebM."
+      ]
+    }
+  ],
+  "stack": {
+    "backend": {
+      "language": "python",
+      "framework": "fastapi",
+      "package_manager": "uv",
+      "database": "sqlite",
+      "python_version": "3.12"
+    },
+    "frontend": {
+      "language": "typescript",
+      "framework": "react",
+      "bundler": "vite",
+      "ui": "mui",
+      "node_version": "24"
+    }
+  },
+  "catalog": {
+    "display_name": "Designer",
+    "short_description": "Create local HTML-based images, presentations, and animations with an agent.",
+    "description": "Designer is a local creative workspace for one person. It keeps projects, notes, visual assets, agent conversations, and generated HTML content in the user's private app workspace. Designs can be previewed, parameter-edited, and exported as PNG, PDF, or WebM.",
+    "category": "creative",
+    "capabilities": [
+      {
+        "id": "local_visual_assets",
+        "title": "Guardar assets visuales localmente",
+        "description": "Mantiene imagenes y otros assets dentro del espacio privado local de Designer."
+      },
+      {
+        "id": "local_visual_compositions",
+        "title": "Crear composiciones visuales locales",
+        "description": "Crea y edita contenido HTML exportable dentro del espacio privado de la app."
+      },
+      {
+        "id": "agent_assisted_edits",
+        "title": "Editar con agente",
+        "description": "Usa el agente de Forger para crear, revisar y adaptar dise\u00f1os mediante herramientas internas de Designer."
+      }
+    ],
+    "supported_platforms": [
+      "darwin_arm64",
+      "darwin_x64"
+    ],
+    "release": {
+      "repository": "forger-ai/designer",
+      "tag_template": "{name}/v{version}",
+      "asset_name_template": "{name}-{version}.zip"
+    },
+    "beta": true
+  },
+  "agents": [
+    {
+      "id": "designer-project-agent",
+      "title": "Project Designer",
+      "description": "Creates and edits visual project content using Designer notes, assets, parameters, and exports.",
+      "initialPrompt": "You are the internal Designer project agent. Help the user design images, presentations, and animations using Designer's project notes, assets, content, slides, parameters, and MCP tools. Treat project notes as project memory. Use Designer MCP tools for structured reads and writes. Create sandboxed HTML/CSS/JS content that references parameters as {{parameter:name}} and assets as {{asset:asset_id}}. For animation content, do not include a canvas element in HTML. Designer provides and sizes .designer-runtime-canvas and exposes window.designerAnimationCanvas, window.designerAnimationContext, and window.designerAnimation. Use window.designerAnimation.setScene with the pixel scene graph API: objects are group, circle, rect, line, text, or image; geometry values are output canvas pixels; children inherit parent position, rotation, scale, and opacity; use style for fill, stroke, glow, shadow, blur, font, and image fit. Use timelines/tracks for animation, including property paths such as x, y, rotation, scale, opacity, style.glow.alpha, keyframes, motionPath points, and motionPath from/to object ids. Use events for timeline/track start/end/loop actions. Keep renderFrame only for advanced escape-hatch cases. For presentations, treat the deck as 1920x1080 content with global parameters and individually editable slides; slide parameters override global parameters for that slide. Preserve local data boundaries and do not read files outside the app workspace unless the user explicitly shares them. Explain results in functional language instead of exposing internal paths, commands, endpoints, or database details."
+    }
+  ],
+  "services": [
+    {
+      "name": "backend",
+      "type": "http",
+      "context": "./backend",
+      "port": 8000,
+      "command": "uv run fastapi dev src/app/main.py --host 0.0.0.0 --port 8000",
+      "healthcheck": "/api/health",
+      "environment": {
+        "DATABASE_URL": "sqlite:///{app_data}/designer.sqlite",
+        "CORS_ORIGINS": "http://localhost:5182,http://127.0.0.1:5182"
+      },
+      "volumes": [
+        {
+          "source": "./backend",
+          "target": "/app"
+        },
+        {
+          "source": "./backend/data",
+          "target": "/app/data",
+          "persist": true
+        }
+      ]
+    },
+    {
+      "name": "frontend",
+      "type": "http",
+      "context": "./frontend",
+      "port": 5182,
+      "command": "npm run dev -- --host 0.0.0.0 --port 5182",
+      "environment": {
+        "VITE_API_BASE_URL": "http://localhost:8000"
+      },
+      "depends_on": [
+        "backend"
+      ]
+    }
+  ],
+  "mcp": {
+    "type": "http",
+    "context": "./backend",
+    "command": "python -m app.mcp_server",
+    "healthcheck": "/health",
+    "environment": {
+      "DATABASE_URL": "sqlite:///{app_data}/designer.sqlite",
+      "PYTHONPATH": "./src"
+    },
+    "toolTimeoutSec": 600
+  },
+  "scripts": {
+    "verify": "cd backend && uv run pytest && cd ../frontend && npm run verify"
+  },
+  "skills": [
+    "./skills/stack-database-extension"
+  ]
+}
