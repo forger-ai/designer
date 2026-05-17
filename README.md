@@ -1,6 +1,6 @@
 # Designer
 
-Designer is a local Forger creative workspace for HTML-based images, presentations, and animations.
+Designer is a local Forger creative workspace for HTML-based images, presentations, animations, and documents.
 
 It uses the `vite-fastapi-sqlite` stack:
 
@@ -10,4 +10,4 @@ It uses the `vite-fastapi-sqlite` stack:
 - MUI visual system;
 - MCP tools for Forger agents.
 
-Designer keeps projects, notes, linked Desktop conversations, uploaded assets, generated HTML content, presentation slides, and editable parameters in the user's local app workspace.
+Designer keeps projects, notes, templates, linked Desktop conversations, uploaded assets, generated HTML content, presentation slides, and editable parameters in the user's local app workspace.

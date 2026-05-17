@@ -1,6 +1,6 @@
 import { API_BASE_URL, del, get, patch, post } from "./client";
 
-export type ContentType = "image" | "presentation" | "animation";
+export type ContentType = "image" | "presentation" | "animation" | "doc";
 export type ParameterType = "text" | "number" | "boolean" | "color" | "image_url" | "select" | "json";
 
 export interface Project {
@@ -24,6 +24,7 @@ export interface ProjectNote {
 export interface ProjectConversation {
   id: string;
   project_id: string;
+  content_id?: string | null;
   conversation_id: string;
   agent_id: string;
   title: string;
@@ -90,11 +91,41 @@ export interface Content {
   updated_at: string;
 }
 
+export interface TemplateDetail {
+  id: string;
+  template_id: string;
+  name: string;
+  description?: string | null;
+  width: number;
+  height: number;
+  html: string;
+  css: string;
+  js?: string | null;
+  settings: Record<string, unknown>;
+  parameters: Parameter[];
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Template {
+  id: string;
+  project_id: string;
+  type: ContentType;
+  name: string;
+  description?: string | null;
+  position: number;
+  details: TemplateDetail[];
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ProjectDetail extends Project {
   notes: ProjectNote[];
   conversations: ProjectConversation[];
   assets: ProjectAsset[];
   contents: Content[];
+  templates: Template[];
 }
 
 export interface ContentPayload {
@@ -139,7 +170,7 @@ export const addNote = (projectId: string, body: { text: string; source?: string
 
 export const addConversation = (
   projectId: string,
-  body: { conversation_id: string; agent_id: string; title: string; is_primary: boolean },
+  body: { conversation_id: string; agent_id: string; title: string; is_primary: boolean; content_id?: string | null },
 ) => post<ProjectConversation>(`/api/projects/${projectId}/conversations`, body);
 
 export const uploadAsset = (projectId: string, file: File) => {
@@ -186,3 +217,52 @@ export const updateSlide = (slideId: string, body: Partial<{
 export const archiveSlide = (slideId: string) => post<ContentSlide>(`/api/slides/${slideId}/archive`, {});
 
 export const unarchiveSlide = (slideId: string) => post<ContentSlide>(`/api/slides/${slideId}/unarchive`, {});
+
+export interface TemplatePayload {
+  type: ContentType;
+  name: string;
+  description?: string | null;
+  position?: number;
+  details?: Array<{
+    name: string;
+    description?: string | null;
+    width: number;
+    height: number;
+    html: string;
+    css: string;
+    js?: string | null;
+    settings?: Record<string, unknown>;
+    parameters?: Parameter[];
+    position?: number;
+  }>;
+}
+
+export interface TemplateDetailPayload {
+  name: string;
+  description?: string | null;
+  width: number;
+  height: number;
+  html: string;
+  css: string;
+  js?: string | null;
+  settings?: Record<string, unknown>;
+  parameters?: Parameter[];
+  position?: number;
+}
+
+export const createTemplate = (projectId: string, body: TemplatePayload) =>
+  post<Template>(`/api/projects/${projectId}/templates`, body);
+
+export const updateTemplate = (templateId: string, body: Partial<TemplatePayload>) =>
+  patch<Template>(`/api/templates/${templateId}`, body);
+
+export const deleteTemplate = (templateId: string) => del<{ success: boolean }>(`/api/templates/${templateId}`);
+
+export const createTemplateDetail = (templateId: string, body: TemplateDetailPayload) =>
+  post<TemplateDetail>(`/api/templates/${templateId}/details`, body);
+
+export const updateTemplateDetail = (detailId: string, body: Partial<TemplateDetailPayload>) =>
+  patch<TemplateDetail>(`/api/template-details/${detailId}`, body);
+
+export const deleteTemplateDetail = (detailId: string) =>
+  del<{ success: boolean }>(`/api/template-details/${detailId}`);

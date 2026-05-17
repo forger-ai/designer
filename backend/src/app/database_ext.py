@@ -29,3 +29,5 @@ def init_app_db() -> None:
     if "parameter" in tables:
         _ensure_column("parameter", "slide_id", "VARCHAR")
         _ensure_column("parameter", "scope", "VARCHAR(32) NOT NULL DEFAULT 'global'")
+    if "projectconversation" in tables:
+        _ensure_column("projectconversation", "content_id", "VARCHAR")

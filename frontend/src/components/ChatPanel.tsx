@@ -1,8 +1,8 @@
 import { Add, ContentCopy, History, Send } from "@mui/icons-material";
 import {
-  Alert,
   Box,
   Button,
+  CircularProgress,
   Drawer,
   IconButton,
   List,
@@ -13,7 +13,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { ReactNode, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { ProjectConversation } from "../api/designer";
 
 interface Props {
@@ -25,6 +25,8 @@ interface Props {
   onStartNewConversation: () => void;
   onDraftChange: (value: string) => void;
   onSendMessage: () => void;
+  title?: string;
+  emptyText?: string;
 }
 
 function inlineMarkdown(text: string) {
@@ -84,6 +86,53 @@ function MarkdownText({ text }: { text: string }) {
   );
 }
 
+function stripMarkdown(text: string) {
+  return text
+    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[a-zA-Z0-9_-]*\n?|```/g, ""))
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/_([^_]+)_/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^\s*[-*+]\s+/gm, "")
+    .replace(/^\s*\d+\.\s+/gm, "")
+    .replace(/>\s?/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function CodexThinking({ run }: { run: NonNullable<ForgerConversation["activeRun"]> }) {
+  const latestProgress = (run.progressLog ?? [])
+    .map(stripMarkdown)
+    .filter(Boolean)
+    .slice(-1)[0];
+  const visibleText = latestProgress ?? "Codex is thinking";
+
+  return (
+    <Stack direction="row" spacing={1.25} alignItems="center" sx={{ maxWidth: "min(760px, 100%)", color: "text.secondary" }}>
+      <CircularProgress size={14} thickness={5} color="inherit" />
+      <Typography
+        key={`${run.runId}-${visibleText}`}
+        variant="body2"
+        sx={{
+          lineHeight: 1.45,
+          "@keyframes designerThinkingFade": {
+            "0%": { opacity: 0, transform: "translateY(3px)" },
+            "18%": { opacity: 1, transform: "translateY(0)" },
+            "82%": { opacity: 1, transform: "translateY(0)" },
+            "100%": { opacity: 0.72, transform: "translateY(-1px)" },
+          },
+          animation: "designerThinkingFade 1.8s ease both",
+        }}
+      >
+        {visibleText}
+      </Typography>
+    </Stack>
+  );
+}
+
 export function ChatPanel({
   conversations,
   selectedConversationId,
@@ -93,13 +142,30 @@ export function ChatPanel({
   onStartNewConversation,
   onDraftChange,
   onSendMessage,
+  title = "Project chat",
+  emptyText = "Write a message to start a new project chat.",
 }: Props) {
   const [historyOpen, setHistoryOpen] = useState(false);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const pinnedRef = useRef(true);
+  const latestRunProgress = conversation?.activeRun?.progressLog?.slice(-1)[0];
+
+  function updatePinnedState() {
+    const node = scrollRef.current;
+    if (!node) return;
+    pinnedRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+  }
+
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (!node || !pinnedRef.current) return;
+    node.scrollTop = node.scrollHeight;
+  }, [conversation?.messages.length, conversation?.activeRun?.status, latestRunProgress]);
   return (
     <Box sx={{ height: "100%", minHeight: 0, display: "grid", gridTemplateRows: "auto minmax(0, 1fr) auto", overflow: "hidden" }}>
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ pb: 1.5, borderBottom: 1, borderColor: "divider" }}>
         <Box>
-          <Typography variant="h6" sx={{ fontWeight: 800 }}>Project chat</Typography>
+          <Typography variant="h6" sx={{ fontWeight: 800 }}>{title}</Typography>
           <Typography variant="body2" color="text.secondary">
             {conversation ? conversation.title : "New chat"}
           </Typography>
@@ -111,9 +177,9 @@ export function ChatPanel({
         </Tooltip>
       </Stack>
 
-      <Stack spacing={2} sx={{ py: 2, pr: 1, overflow: "auto", minHeight: 0 }}>
+      <Stack ref={scrollRef} onScroll={updatePinnedState} spacing={2} sx={{ py: 2, pr: 1, overflow: "auto", minHeight: 0 }}>
         {!conversation ? (
-          <Typography color="text.secondary">Write a message to start a new project chat.</Typography>
+          <Typography color="text.secondary">{emptyText}</Typography>
         ) : null}
         {conversation?.messages.map((message) => {
           const isUser = message.role === "user";
@@ -144,7 +210,7 @@ export function ChatPanel({
           );
         })}
         {conversation?.activeRun && conversation.activeRun.status !== "completed" ? (
-          <Alert severity="info">{conversation.activeRun.status}</Alert>
+          <CodexThinking run={conversation.activeRun} />
         ) : null}
       </Stack>
 

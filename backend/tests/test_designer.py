@@ -13,14 +13,18 @@ from app.main import app
 from app.mcp_server import (
     add_project_note,
     archive_slide,
+    create_template,
+    create_template_detail,
     create_content,
     create_project,
     create_slide,
     get_content,
     get_project,
+    get_template,
     list_slides,
     list_project_assets,
     list_project_conversations,
+    list_templates,
     update_slide_parameters,
     update_content_parameters,
 )
@@ -80,8 +84,13 @@ def test_project_note_content_parameter_roundtrip() -> None:
 
 def test_multiple_project_conversations() -> None:
     project = client.post("/api/projects", json={"name": "Conversation project"}).json()
+    content = client.post(
+        f"/api/projects/{project['id']}/contents",
+        json={"type": "image", "title": "Poster", "html": "", "css": ""},
+    ).json()
     first_id = f"conv-{uuid4()}"
     second_id = f"conv-{uuid4()}"
+    content_id = f"conv-{uuid4()}"
     first = client.post(
         f"/api/projects/{project['id']}/conversations",
         json={
@@ -100,10 +109,23 @@ def test_multiple_project_conversations() -> None:
             "is_primary": False,
         },
     )
+    content_chat = client.post(
+        f"/api/projects/{project['id']}/conversations",
+        json={
+            "conversation_id": content_id,
+            "agent_id": "designer-content-agent",
+            "title": "Poster chat",
+            "is_primary": True,
+            "content_id": content["id"],
+        },
+    )
     assert first.status_code == 200
     assert second.status_code == 200
+    assert content_chat.status_code == 200
     detail = client.get(f"/api/projects/{project['id']}").json()
-    assert {conversation["conversation_id"] for conversation in detail["conversations"]} == {first_id, second_id}
+    assert {conversation["conversation_id"] for conversation in detail["conversations"]} == {first_id, second_id, content_id}
+    assert list_project_conversations({"project_id": project["id"]})["conversations"][0]["content_id"] is None
+    assert list_project_conversations({"project_id": project["id"], "content_id": content["id"]})["conversations"][0]["content_id"] == content["id"]
 
 
 def test_asset_upload_and_path_safety() -> None:
@@ -244,3 +266,79 @@ def test_mcp_slide_tools() -> None:
     archive_slide({"slide_id": slide_id})
     assert len(list_slides({"content_id": content_id})["slides"]) == 1
     assert len(list_slides({"content_id": content_id, "include_archived": True})["slides"]) == 2
+
+
+def test_doc_content_defaults_to_vertical_a4() -> None:
+    project = client.post("/api/projects", json={"name": "Doc project"}).json()
+    response = client.post(
+        f"/api/projects/{project['id']}/contents",
+        json={
+            "type": "doc",
+            "title": "Brief doc",
+            "html": "<article><h1>{{parameter:title}}</h1></article>",
+            "css": "article { min-height: 1123px; }",
+            "parameters": [{"name": "title", "type": "text", "value": "Brief"}],
+        },
+    )
+    assert response.status_code == 200
+    content = response.json()
+    assert content["type"] == "doc"
+    assert content["width"] == 794
+    assert content["height"] == 1123
+
+
+def test_template_crud_and_mcp_tools() -> None:
+    project = client.post("/api/projects", json={"name": "Template project"}).json()
+    create_response = client.post(
+        f"/api/projects/{project['id']}/templates",
+        json={
+            "type": "doc",
+            "name": "Report",
+            "description": "Editorial report",
+            "details": [
+                {
+                    "name": "Cover",
+                    "description": "Cover page",
+                    "width": 794,
+                    "height": 1123,
+                    "html": "<h1>{{parameter:title}}</h1>",
+                    "css": "h1 { font-size: 52px; }",
+                    "parameters": [{"name": "title", "type": "text", "value": "Report"}],
+                }
+            ],
+        },
+    )
+    assert create_response.status_code == 200
+    template = create_response.json()
+    assert template["details"][0]["parameters"][0]["name"] == "title"
+    detail = client.get(f"/api/projects/{project['id']}").json()
+    assert len(detail["templates"]) == 1
+
+    mcp_template = create_template(
+        {
+            "project_id": project["id"],
+            "type": "image",
+            "name": "Poster",
+            "description": None,
+        }
+    )["template"]
+    mcp_detail = create_template_detail(
+        {
+            "template_id": mcp_template["id"],
+            "name": "Hero",
+            "width": 1200,
+            "height": 800,
+            "html": "<main></main>",
+            "css": "main { background: white; }",
+            "parameters": [],
+        }
+    )["detail"]
+    assert mcp_detail["width"] == 1200
+    assert len(list_templates({"project_id": project["id"]})["templates"]) == 2
+    assert get_template({"template_id": mcp_template["id"]})["template"]["details"][0]["id"] == mcp_detail["id"]
+
+    blocked_response = client.patch(
+        f"/api/template-details/{mcp_detail['id']}",
+        json={"html": "<script>window.forgerApp.readFile()</script>"},
+    )
+    assert blocked_response.status_code == 422

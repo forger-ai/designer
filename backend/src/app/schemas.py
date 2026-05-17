@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-ContentType = Literal["image", "presentation", "animation"]
+ContentType = Literal["image", "presentation", "animation", "doc"]
 ParameterType = Literal["text", "number", "boolean", "color", "image_url", "select", "json"]
 AssetKind = Literal["image", "video", "audio", "font", "file"]
 
@@ -53,6 +53,7 @@ class ProjectConversationWrite(BaseModel):
     agent_id: str = Field(default="designer-project-agent", max_length=120)
     title: str = Field(default="Project chat", max_length=160)
     is_primary: bool = False
+    content_id: str | None = None
 
 
 class ProjectConversationRead(ProjectConversationWrite):
@@ -189,8 +190,93 @@ class ContentRead(BaseModel):
     updated_at: datetime
 
 
+class TemplateDetailWrite(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=2000)
+    width: int = Field(default=1200, ge=1)
+    height: int = Field(default=800, ge=1)
+    html: str = Field(default="", max_length=300000)
+    css: str = Field(default="", max_length=300000)
+    js: str | None = Field(default=None, max_length=300000)
+    settings: dict[str, Any] = Field(default_factory=dict)
+    parameters: list[ParameterWrite] = Field(default_factory=list)
+    position: int = Field(default=0, ge=0)
+
+    @field_validator("html", "css", "js")
+    @classmethod
+    def no_external_app_bridge(cls, value: str | None) -> str | None:
+        if value and "forgerApp" in value:
+            raise ValueError("Template HTML cannot access Forger privileged APIs")
+        return value
+
+
+class TemplateDetailPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=2000)
+    width: int | None = Field(default=None, ge=1)
+    height: int | None = Field(default=None, ge=1)
+    html: str | None = Field(default=None, max_length=300000)
+    css: str | None = Field(default=None, max_length=300000)
+    js: str | None = Field(default=None, max_length=300000)
+    settings: dict[str, Any] | None = None
+    parameters: list[ParameterWrite] | None = None
+    position: int | None = Field(default=None, ge=0)
+
+    @field_validator("html", "css", "js")
+    @classmethod
+    def no_external_app_bridge(cls, value: str | None) -> str | None:
+        if value and "forgerApp" in value:
+            raise ValueError("Template HTML cannot access Forger privileged APIs")
+        return value
+
+
+class TemplateDetailRead(BaseModel):
+    id: str
+    template_id: str
+    name: str
+    description: str | None
+    width: int
+    height: int
+    html: str
+    css: str
+    js: str | None
+    settings: dict[str, Any]
+    parameters: list[ParameterWrite]
+    position: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class TemplateWrite(BaseModel):
+    type: ContentType
+    name: str = Field(min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=2000)
+    position: int = Field(default=0, ge=0)
+    details: list[TemplateDetailWrite] = Field(default_factory=list)
+
+
+class TemplatePatch(BaseModel):
+    type: ContentType | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=2000)
+    position: int | None = Field(default=None, ge=0)
+
+
+class TemplateRead(BaseModel):
+    id: str
+    project_id: str
+    type: ContentType
+    name: str
+    description: str | None
+    position: int
+    details: list[TemplateDetailRead]
+    created_at: datetime
+    updated_at: datetime
+
+
 class ProjectDetail(ProjectRead):
     notes: list[ProjectNoteRead]
     conversations: list[ProjectConversationRead]
     assets: list[ProjectAssetRead]
     contents: list[ContentRead]
+    templates: list[TemplateRead]

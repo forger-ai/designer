@@ -17,6 +17,8 @@ from app.models import (
     ProjectAsset,
     ProjectConversation,
     ProjectNote,
+    Template,
+    TemplateDetail,
     utcnow,
 )
 from app.schemas import (
@@ -38,6 +40,12 @@ from app.schemas import (
     ProjectWrite,
     ReorderWrite,
     SlideReorderWrite,
+    TemplateDetailPatch,
+    TemplateDetailRead,
+    TemplateDetailWrite,
+    TemplatePatch,
+    TemplateRead,
+    TemplateWrite,
     dump_json_value,
     parse_json_text,
 )
@@ -79,6 +87,20 @@ def _slide_or_404(session: Session, slide_id: str) -> ContentSlide:
     if not slide:
         raise HTTPException(status_code=404, detail="Slide not found")
     return slide
+
+
+def _template_or_404(session: Session, template_id: str) -> Template:
+    template = session.get(Template, template_id)
+    if not template:
+        raise HTTPException(status_code=404, detail="Template not found")
+    return template
+
+
+def _template_detail_or_404(session: Session, detail_id: str) -> TemplateDetail:
+    detail = session.get(TemplateDetail, detail_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="Template detail not found")
+    return detail
 
 
 def _parameter_read(parameter: Parameter) -> ParameterRead:
@@ -169,11 +191,50 @@ def _conversation_read(conversation: ProjectConversation) -> ProjectConversation
     return ProjectConversationRead(
         id=conversation.id,
         project_id=conversation.project_id,
+        content_id=conversation.content_id,
         conversation_id=conversation.conversation_id,
         agent_id=conversation.agent_id,
         title=conversation.title,
         is_primary=conversation.is_primary,
         created_at=conversation.created_at,
+    )
+
+
+def _template_detail_read(detail: TemplateDetail) -> TemplateDetailRead:
+    return TemplateDetailRead(
+        id=detail.id,
+        template_id=detail.template_id,
+        name=detail.name,
+        description=detail.description,
+        width=detail.width,
+        height=detail.height,
+        html=detail.html,
+        css=detail.css,
+        js=detail.js,
+        settings=parse_json_text(detail.settings_json, {}),
+        parameters=parse_json_text(detail.parameters_json, []),
+        position=detail.position,
+        created_at=detail.created_at,
+        updated_at=detail.updated_at,
+    )
+
+
+def _template_read(session: Session, template: Template) -> TemplateRead:
+    details = session.exec(
+        select(TemplateDetail)
+        .where(TemplateDetail.template_id == template.id)
+        .order_by(TemplateDetail.position, TemplateDetail.created_at)
+    ).all()
+    return TemplateRead(
+        id=template.id,
+        project_id=template.project_id,
+        type=template.type,  # type: ignore[arg-type]
+        name=template.name,
+        description=template.description,
+        position=template.position,
+        details=[_template_detail_read(detail) for detail in details],
+        created_at=template.created_at,
+        updated_at=template.updated_at,
     )
 
 
@@ -236,6 +297,8 @@ def _replace_parameters(
 def _default_size(content_type: str) -> tuple[int, int]:
     if content_type == "presentation":
         return 1920, 1080
+    if content_type == "doc":
+        return 794, 1123
     return 1200, 800
 
 
@@ -305,12 +368,16 @@ def get_project(project_id: str, session: Session = Depends(get_session)) -> Pro
         select(ProjectAsset).where(ProjectAsset.project_id == project_id).order_by(ProjectAsset.created_at.desc())
     ).all()
     contents = session.exec(select(Content).where(Content.project_id == project_id).order_by(Content.position, Content.updated_at.desc())).all()
+    templates = session.exec(
+        select(Template).where(Template.project_id == project_id).order_by(Template.position, Template.updated_at.desc())
+    ).all()
     return ProjectDetail(
         **_project_read(project).model_dump(),
         notes=[_note_read(note) for note in notes],
         conversations=[_conversation_read(conversation) for conversation in conversations],
         assets=[_asset_read(asset) for asset in assets],
         contents=[_content_read(session, content) for content in contents],
+        templates=[_template_read(session, template) for template in templates],
     )
 
 
@@ -345,6 +412,15 @@ def delete_project(project_id: str, session: Session = Depends(get_session)) -> 
     notes = session.exec(select(ProjectNote).where(ProjectNote.project_id == project_id)).all()
     conversations = session.exec(select(ProjectConversation).where(ProjectConversation.project_id == project_id)).all()
     assets = session.exec(select(ProjectAsset).where(ProjectAsset.project_id == project_id)).all()
+    templates = session.exec(select(Template).where(Template.project_id == project_id)).all()
+    template_ids = [template.id for template in templates]
+    if template_ids:
+        template_details = session.exec(select(TemplateDetail).where(TemplateDetail.template_id.in_(template_ids))).all()
+        for detail in template_details:
+            session.delete(detail)
+        session.flush()
+        for template in templates:
+            session.delete(template)
     for note in notes:
         session.delete(note)
     for conversation in conversations:
@@ -376,15 +452,23 @@ def add_conversation(
     session: Session = Depends(get_session),
 ) -> ProjectConversationRead:
     _project_or_404(session, project_id)
+    if payload.content_id:
+        content = _content_or_404(session, payload.content_id)
+        if content.project_id != project_id:
+            raise HTTPException(status_code=400, detail="Content must belong to the project")
     if payload.is_primary:
-        existing_primary = session.exec(
-            select(ProjectConversation).where(ProjectConversation.project_id == project_id)
-        ).all()
+        existing_primary_statement = select(ProjectConversation).where(ProjectConversation.project_id == project_id)
+        if payload.content_id:
+            existing_primary_statement = existing_primary_statement.where(ProjectConversation.content_id == payload.content_id)
+        else:
+            existing_primary_statement = existing_primary_statement.where(ProjectConversation.content_id == None)  # noqa: E711
+        existing_primary = session.exec(existing_primary_statement).all()
         for conversation in existing_primary:
             conversation.is_primary = False
             session.add(conversation)
     conversation = ProjectConversation(
         project_id=project_id,
+        content_id=payload.content_id,
         conversation_id=payload.conversation_id.strip(),
         agent_id=payload.agent_id.strip(),
         title=payload.title.strip(),
@@ -441,6 +525,161 @@ def get_asset_file(asset_id: str, session: Session = Depends(get_session)) -> Fi
     if not path.exists():
         raise HTTPException(status_code=404, detail="Asset file not found")
     return FileResponse(path, media_type=asset.mime_type, filename=asset.name)
+
+
+@router.get("/projects/{project_id}/templates", response_model=list[TemplateRead])
+def list_templates(project_id: str, session: Session = Depends(get_session)) -> list[TemplateRead]:
+    _project_or_404(session, project_id)
+    rows = session.exec(
+        select(Template).where(Template.project_id == project_id).order_by(Template.position, Template.updated_at.desc())
+    ).all()
+    return [_template_read(session, template) for template in rows]
+
+
+@router.post("/projects/{project_id}/templates", response_model=TemplateRead)
+def create_template(
+    project_id: str,
+    payload: TemplateWrite,
+    session: Session = Depends(get_session),
+) -> TemplateRead:
+    _project_or_404(session, project_id)
+    position = payload.position or len(session.exec(select(Template).where(Template.project_id == project_id)).all())
+    template = Template(
+        project_id=project_id,
+        type=payload.type,
+        name=payload.name.strip(),
+        description=payload.description,
+        position=position,
+    )
+    session.add(template)
+    session.commit()
+    session.refresh(template)
+    for position, detail_payload in enumerate(payload.details):
+        detail = TemplateDetail(
+            template_id=template.id,
+            name=detail_payload.name.strip(),
+            description=detail_payload.description,
+            width=detail_payload.width,
+            height=detail_payload.height,
+            html=detail_payload.html,
+            css=detail_payload.css,
+            js=detail_payload.js,
+            settings_json=dump_json_value(detail_payload.settings),
+            parameters_json=dump_json_value([parameter.model_dump() for parameter in detail_payload.parameters]),
+            position=position,
+        )
+        session.add(detail)
+    session.commit()
+    session.refresh(template)
+    return _template_read(session, template)
+
+
+@router.get("/templates/{template_id}", response_model=TemplateRead)
+def get_template(template_id: str, session: Session = Depends(get_session)) -> TemplateRead:
+    return _template_read(session, _template_or_404(session, template_id))
+
+
+@router.patch("/templates/{template_id}", response_model=TemplateRead)
+def update_template(
+    template_id: str,
+    payload: TemplatePatch,
+    session: Session = Depends(get_session),
+) -> TemplateRead:
+    template = _template_or_404(session, template_id)
+    if payload.type is not None:
+        template.type = payload.type
+    if payload.name is not None:
+        template.name = payload.name.strip()
+    if "description" in payload.model_fields_set:
+        template.description = payload.description
+    if payload.position is not None:
+        template.position = payload.position
+    template.updated_at = utcnow()
+    session.add(template)
+    session.commit()
+    session.refresh(template)
+    return _template_read(session, template)
+
+
+@router.delete("/templates/{template_id}")
+def delete_template(template_id: str, session: Session = Depends(get_session)) -> dict[str, bool]:
+    template = _template_or_404(session, template_id)
+    details = session.exec(select(TemplateDetail).where(TemplateDetail.template_id == template.id)).all()
+    for detail in details:
+        session.delete(detail)
+    session.flush()
+    session.delete(template)
+    session.commit()
+    return {"success": True}
+
+
+@router.post("/templates/{template_id}/details", response_model=TemplateDetailRead)
+def create_template_detail(
+    template_id: str,
+    payload: TemplateDetailWrite,
+    session: Session = Depends(get_session),
+) -> TemplateDetailRead:
+    _template_or_404(session, template_id)
+    position = payload.position or len(session.exec(select(TemplateDetail).where(TemplateDetail.template_id == template_id)).all())
+    detail = TemplateDetail(
+        template_id=template_id,
+        name=payload.name.strip(),
+        description=payload.description,
+        width=payload.width,
+        height=payload.height,
+        html=payload.html,
+        css=payload.css,
+        js=payload.js,
+        settings_json=dump_json_value(payload.settings),
+        parameters_json=dump_json_value([parameter.model_dump() for parameter in payload.parameters]),
+        position=position,
+    )
+    session.add(detail)
+    session.commit()
+    session.refresh(detail)
+    return _template_detail_read(detail)
+
+
+@router.patch("/template-details/{detail_id}", response_model=TemplateDetailRead)
+def update_template_detail(
+    detail_id: str,
+    payload: TemplateDetailPatch,
+    session: Session = Depends(get_session),
+) -> TemplateDetailRead:
+    detail = _template_detail_or_404(session, detail_id)
+    if payload.name is not None:
+        detail.name = payload.name.strip()
+    if "description" in payload.model_fields_set:
+        detail.description = payload.description
+    if payload.width is not None:
+        detail.width = payload.width
+    if payload.height is not None:
+        detail.height = payload.height
+    if payload.html is not None:
+        detail.html = payload.html
+    if payload.css is not None:
+        detail.css = payload.css
+    if "js" in payload.model_fields_set:
+        detail.js = payload.js
+    if payload.settings is not None:
+        detail.settings_json = dump_json_value(payload.settings)
+    if payload.parameters is not None:
+        detail.parameters_json = dump_json_value([parameter.model_dump() for parameter in payload.parameters])
+    if payload.position is not None:
+        detail.position = payload.position
+    detail.updated_at = utcnow()
+    session.add(detail)
+    session.commit()
+    session.refresh(detail)
+    return _template_detail_read(detail)
+
+
+@router.delete("/template-details/{detail_id}")
+def delete_template_detail(detail_id: str, session: Session = Depends(get_session)) -> dict[str, bool]:
+    detail = _template_detail_or_404(session, detail_id)
+    session.delete(detail)
+    session.commit()
+    return {"success": True}
 
 
 @router.post("/projects/{project_id}/contents", response_model=ContentRead)
@@ -563,11 +802,15 @@ def delete_content(content_id: str, session: Session = Depends(get_session)) -> 
     content = _content_or_404(session, content_id)
     slides = session.exec(select(ContentSlide).where(ContentSlide.content_id == content.id)).all()
     parameters = session.exec(select(Parameter).where(Parameter.content_id == content.id)).all()
+    conversations = session.exec(select(ProjectConversation).where(ProjectConversation.content_id == content.id)).all()
     for parameter in parameters:
         session.delete(parameter)
     session.flush()
     for slide in slides:
         session.delete(slide)
+    session.flush()
+    for conversation in conversations:
+        session.delete(conversation)
     session.flush()
     session.delete(content)
     session.commit()

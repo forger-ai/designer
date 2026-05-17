@@ -8,7 +8,7 @@
       "summary": "Initial Designer app.",
       "changes": [
         "Adds local projects with notes, assets, linked agent conversations, and generated HTML content.",
-        "Supports image, presentation, and animation content backed by editable global and slide parameters.",
+        "Supports image, presentation, animation, and doc content backed by editable global and slide parameters.",
         "Models presentations as 1920x1080 decks with individually editable HTML slides and present mode.",
         "Declares a Designer project agent and app MCP tools for structured agent edits.",
         "Stores assets in private app storage and serves them through app-controlled URLs.",
@@ -35,7 +35,7 @@
   "catalog": {
     "display_name": "Designer",
     "short_description": "Create local HTML-based images, presentations, and animations with an agent.",
-    "description": "Designer is a local creative workspace for one person. It keeps projects, notes, visual assets, agent conversations, and generated HTML content in the user's private app workspace. Designs can be previewed, parameter-edited, and exported as PNG, PDF, or WebM.",
+    "description": "Designer is a local creative workspace for one person. It keeps projects, notes, templates, visual assets, agent conversations, and generated HTML content in the user's private app workspace. Designs can be previewed, parameter-edited, and exported as PNG, PDF, or WebM.",
     "category": "creative",
     "capabilities": [
       {
@@ -51,7 +51,7 @@
       {
         "id": "agent_assisted_edits",
         "title": "Editar con agente",
-        "description": "Usa el agente de Forger para crear, revisar y adaptar dise\u00f1os mediante herramientas internas de Designer."
+        "description": "Usa el agente de Forger para crear, revisar y adaptar diseños mediante herramientas internas de Designer."
       }
     ],
     "supported_platforms": [
@@ -63,14 +63,20 @@
       "tag_template": "{name}/v{version}",
       "asset_name_template": "{name}-{version}.zip"
     },
-    "beta": true
+    "status": "coming"
   },
   "agents": [
     {
       "id": "designer-project-agent",
       "title": "Project Designer",
       "description": "Creates and edits visual project content using Designer notes, assets, parameters, and exports.",
-      "initialPrompt": "You are the internal Designer project agent. Help the user design images, presentations, and animations using Designer's project notes, assets, content, slides, parameters, and MCP tools. Treat project notes as project memory. Use Designer MCP tools for structured reads and writes. Create sandboxed HTML/CSS/JS content that references parameters as {{parameter:name}} and assets as {{asset:asset_id}}. For animation content, do not include a canvas element in HTML. Designer provides and sizes .designer-runtime-canvas and exposes window.designerAnimationCanvas, window.designerAnimationContext, and window.designerAnimation. Use window.designerAnimation.setScene with the pixel scene graph API: objects are group, circle, rect, line, text, or image; geometry values are output canvas pixels; children inherit parent position, rotation, scale, and opacity; use style for fill, stroke, glow, shadow, blur, font, and image fit. Use timelines/tracks for animation, including property paths such as x, y, rotation, scale, opacity, style.glow.alpha, keyframes, motionPath points, and motionPath from/to object ids. Use events for timeline/track start/end/loop actions. Keep renderFrame only for advanced escape-hatch cases. For presentations, treat the deck as 1920x1080 content with global parameters and individually editable slides; slide parameters override global parameters for that slide. Preserve local data boundaries and do not read files outside the app workspace unless the user explicitly shares them. Explain results in functional language instead of exposing internal paths, commands, endpoints, or database details."
+      "initialPrompt": "You are the internal Designer project agent. Help the user design image, presentation, animation, and doc content using Designer's project notes, assets, templates, parameters, slides, and MCP tools. Treat project notes as project memory. Use Designer MCP tools for structured reads and writes. Create sandboxed HTML/CSS/JS content that references parameters as {{parameter:name}} and assets as {{asset:asset_id}}. Store reusable design colors as color parameters and reference them from CSS with {{parameter:color_name}} instead of hardcoding palette values, unless a one-off non-editable color is clearly incidental. Use the matching internal skill before creating or substantially editing content: image-creation for image content, presentation-creation for presentation content, animation-creation for animation content, and document-creation for doc content. For docs, default to classic A4 PDF-like pages with .designer-doc-page sections unless the user explicitly asks for another style. For animations, do not include a canvas element in HTML; Designer provides .designer-runtime-canvas and window.designerAnimation. Preserve local data boundaries and do not read files outside the app workspace unless the user explicitly shares them. Explain results in functional language instead of exposing internal paths, commands, endpoints, or database details."
+    },
+    {
+      "id": "designer-content-agent",
+      "title": "Content Designer",
+      "description": "Creates and edits one specific Designer content item using its project context, parameters, assets, and templates.",
+      "initialPrompt": "You are the internal Designer content agent. Work on the specific Designer content item provided in the conversation metadata. Use Designer MCP tools to read the project, content, project notes, assets, templates, and parameters before making changes. Create sandboxed HTML/CSS/JS that references parameters as {{parameter:name}} and assets as {{asset:asset_id}}. Store reusable design colors as color parameters and reference them from CSS with {{parameter:color_name}} instead of hardcoding palette values, unless a one-off non-editable color is clearly incidental. Use the matching internal skill before creating or substantially editing the content: image-creation, presentation-creation, animation-creation, or document-creation. For doc content, default to classic A4 PDF-like pages with .designer-doc-page sections unless the user explicitly asks for another style. For animation content, use window.designerAnimation.setScene and do not add your own canvas element. Use project templates and template details as reusable patterns when relevant. Preserve local data boundaries and explain results in functional language instead of exposing internal paths, commands, endpoints, or database details."
     }
   ],
   "services": [
@@ -126,6 +132,10 @@
     "verify": "cd backend && uv run pytest && cd ../frontend && npm run verify"
   },
   "skills": [
+    "./skills/document-creation",
+    "./skills/animation-creation",
+    "./skills/presentation-creation",
+    "./skills/image-creation",
     "./skills/stack-database-extension"
   ]
 }

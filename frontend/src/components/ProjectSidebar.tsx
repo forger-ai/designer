@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Add,
   Archive,
+  Article,
   ChevronLeft,
   ChevronRight,
   DragIndicator,
@@ -55,6 +56,7 @@ const blankProject = { name: "", description: "" };
 function contentIcon(type: ContentType) {
   if (type === "presentation") return <Slideshow fontSize="small" />;
   if (type === "animation") return <Movie fontSize="small" />;
+  if (type === "doc") return <Article fontSize="small" />;
   return <Image fontSize="small" />;
 }
 
