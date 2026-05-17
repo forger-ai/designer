@@ -12,7 +12,7 @@ Internal tools can be used to complete user tasks, but they must not be presente
 
 Designer is a local creative workspace for one person.
 
-It helps the user keep creative projects with notes, local assets, agent conversations, and generated HTML content for images, presentations, and animations.
+It helps the user keep creative projects with notes, local assets, templates, agent conversations, and generated HTML content for images, presentations, animations, and documents.
 
 Designer stores project data in the app database and stores uploaded assets in the app private storage. It does not read external files unless the user explicitly shares them.
 
@@ -34,13 +34,16 @@ Each project can contain several content items. The supported content types are:
 
 - image;
 - presentation;
-- animation.
+- animation;
+- doc.
 
 Content stores sandboxed HTML, CSS, optional JavaScript, size, settings, and editable parameters.
 
-Image and animation content use one Designer-managed stage. Presentation content uses a 1920x1080 deck with individually editable slides.
+Image and animation content use one Designer-managed stage. Presentation content uses a 1920x1080 deck with individually editable slides. Doc content uses one long HTML document with same-size vertical A4 pages by default.
 
 Animation content uses Designer's managed canvas runtime for smooth WebM export. Generated animation HTML must not include its own `<canvas>`. Designer injects `.designer-runtime-canvas`, exposes `window.designerAnimationCanvas` and `window.designerAnimationContext`, and provides `window.designerAnimation` for declarative animation scenes.
+
+Animation content can set `settings.durationSeconds` to control the WebM recording length. The visible Designer properties panel exposes this as Duration. If the setting is absent, Designer records 6 seconds.
 
 Agents prefer `window.designerAnimation.setScene(...)` with the pixel scene graph API. Scene objects can be `group`, `circle`, `rect`, `line`, `text`, or `image`. Geometry values are output canvas pixels, not percentages. Children inherit parent position, rotation, scale, and opacity. Child `x` and `y` are pixel offsets from the parent origin. Parent `width` and `height` do not relayout children; parent `scale` intentionally scales children.
 
@@ -55,6 +58,8 @@ Parameters have:
 
 Presentation slides have their own HTML, optional CSS/JavaScript, settings, and slide-scoped parameters. Global content parameters apply to the whole deck. Slide parameters override global parameters with the same name for the active slide.
 
+Templates belong to a project and one content type. Template details store reusable content patterns with name, description, size, HTML, CSS, optional JavaScript, settings, and parameters. Agents use templates to repeat established visual and document patterns.
+
 Generated HTML references parameters with `{{parameter:name}}` and assets with `{{asset:asset_id}}`.
 
 ### Preview And Export
@@ -65,19 +70,22 @@ Designer supports these v1 export paths:
 
 - image content to PNG;
 - presentation content to PDF;
+- doc content to PDF;
 - animation content to WebM.
 
 Animation WebM export records Designer's managed canvas with `captureStream`. Animations that only use CSS, SVG, or DOM can preview correctly but export through a slower snapshot fallback. Export-ready animations use `window.designerAnimation`.
+
+For animation content, WebM export records for `settings.durationSeconds` seconds. The value is clamped by Designer to a practical local recording range.
 
 Designer also provides present mode for presentation content. Present mode shows one non-archived slide at a time and uses keyboard navigation.
 
 Designer does not export MP4 in v1.
 
-### Use A Project Agent
+### Use Project And Content Agents
 
-Designer declares the `designer-project-agent` agent in `manifest.json`.
+Designer declares `designer-project-agent` and `designer-content-agent` in `manifest.json`.
 
-The app can create Desktop conversations using that agent id and project metadata. Designer links conversations to projects in its own database through `ProjectConversation`.
+The app can create Desktop conversations using those agent ids and metadata. Designer links conversations to projects, and optionally to one content item, in its own database through `ProjectConversation`.
 
 Desktop remains the source of truth for conversation messages and Codex thread state. Designer stores conversation links, not chat message history and not internal Codex thread ids.
 
@@ -101,7 +109,7 @@ Do not claim Designer supports these capabilities unless they are implemented:
 
 Designer declares MCP tools in `manifest.json`. Use MCP as the preferred interface for structured project, note, asset, content, and parameter operations.
 
-The tools include project reads/writes, project notes, project conversation links, project assets, content creation, HTML updates, parameter updates, slide creation, slide HTML updates, slide parameter updates, slide reordering, and slide archiving.
+The tools include project reads/writes, project notes, project conversation links, project assets, content creation, HTML updates, parameter updates, slide creation, slide HTML updates, slide parameter updates, slide reordering, slide archiving, and template reads/writes.
 
 Agents must use MCP tools for writes instead of direct database manipulation unless MCP is unavailable and the user asks for technical repair.
 
@@ -111,6 +119,11 @@ When a project needs a new chat, Designer creates it through Desktop with:
 
 - `agentId`: `designer-project-agent`;
 - metadata containing the project id.
+
+When a content item needs a new chat, Designer creates it through Desktop with:
+
+- `agentId`: `designer-content-agent`;
+- metadata containing the project id and content id.
 
 Designer then stores the returned Desktop conversation id in `ProjectConversation`.
 

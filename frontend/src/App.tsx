@@ -1,9 +1,6 @@
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { DeleteForever, RestoreFromTrash } from "@mui/icons-material";
 import { Alert, Box, IconButton, Paper, Stack, Tab, Tabs, Tooltip, Typography } from "@mui/material";
-import { toPng } from "html-to-image";
-import html2canvas from "html2canvas";
-import { jsPDF } from "jspdf";
 import {
   addConversation,
   addNote,
@@ -13,8 +10,12 @@ import {
   ContentSlide,
   createProject,
   createSlide,
+  createTemplate,
+  createTemplateDetail,
   deleteContent,
   deleteProject,
+  deleteTemplate,
+  deleteTemplateDetail,
   getProject,
   listProjects,
   Project,
@@ -33,30 +34,16 @@ import { NotesPanel } from "./components/NotesPanel";
 import { ProjectHeader } from "./components/ProjectHeader";
 import { ProjectSidebar } from "./components/ProjectSidebar";
 import { PresentMode } from "./components/PresentMode";
-import {
-  AGENT_ID,
-  downloadBlob,
-  downloadDataUrl,
-  renderDocument,
-} from "./lib/designPreview";
+import { TemplatesPanel } from "./components/TemplatesPanel";
+import { exportContent } from "./lib/contentExport";
+import { AGENT_ID, CONTENT_AGENT_ID } from "./lib/designPreview";
 
-type ProjectTabKey = "notes" | "assets" | "chat";
+type ProjectTabKey = "notes" | "assets" | "chat" | "templates";
 type AppView = "project" | "content" | "archived";
-const WEBM_EXPORT_FPS = 60;
-const WEBM_EXPORT_SCALE = 1;
-const WEBM_EXPORT_SECONDS = 6;
-
-function webmMimeType() {
-  const types = [
-    "video/webm;codecs=vp8",
-    "video/webm;codecs=vp9",
-    "video/webm",
-  ];
-  return types.find((type) => MediaRecorder.isTypeSupported(type)) ?? "video/webm";
-}
 
 export default function App() {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const autoReloadedRunIdsRef = useRef<Set<string>>(new Set());
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
@@ -65,10 +52,14 @@ export default function App() {
   const [view, setView] = useState<AppView>("project");
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
   const [conversation, setConversation] = useState<ForgerConversation | null>(null);
+  const [selectedContentConversationId, setSelectedContentConversationId] = useState<string | null>(null);
+  const [contentConversation, setContentConversation] = useState<ForgerConversation | null>(null);
   const [projectTab, setProjectTab] = useState<ProjectTabKey>("chat");
   const [composingNewChat, setComposingNewChat] = useState(false);
+  const [composingNewContentChat, setComposingNewContentChat] = useState(false);
   const [newNote, setNewNote] = useState("");
   const [newMessage, setNewMessage] = useState("");
+  const [newContentMessage, setNewContentMessage] = useState("");
   const [draftContent, setDraftContent] = useState<Content | null>(null);
   const [draftSlide, setDraftSlide] = useState<ContentSlide | null>(null);
   const [presenting, setPresenting] = useState(false);
@@ -97,6 +88,14 @@ export default function App() {
   );
   const activeSlide = draftSlide ?? selectedSlide;
   const activeSlideIndex = draftContent?.slides.findIndex((slide) => slide.id === activeSlide?.id) ?? -1;
+  const projectConversations = useMemo(
+    () => detail?.conversations.filter((item) => !item.content_id) ?? [],
+    [detail],
+  );
+  const contentConversations = useMemo(
+    () => detail?.conversations.filter((item) => item.content_id === selectedContent?.id) ?? [],
+    [detail, selectedContent?.id],
+  );
 
   useEffect(() => {
     void loadProjects();
@@ -119,14 +118,28 @@ export default function App() {
       setConversation(null);
       return;
     }
-    const current = detail?.conversations.find((item) => item.id === selectedConversationId) ?? detail?.conversations[0];
+    const current = projectConversations.find((item) => item.id === selectedConversationId) ?? projectConversations[0];
     if (!current || !window.forgerApp?.getCodexConversation) {
       setConversation(null);
       return;
     }
     setSelectedConversationId(current.id);
     void window.forgerApp.getCodexConversation(current.conversation_id).then(setConversation);
-  }, [composingNewChat, detail, selectedConversationId]);
+  }, [composingNewChat, projectConversations, selectedConversationId]);
+
+  useEffect(() => {
+    if (composingNewContentChat) {
+      setContentConversation(null);
+      return;
+    }
+    const current = contentConversations.find((item) => item.id === selectedContentConversationId) ?? contentConversations[0];
+    if (!current || !window.forgerApp?.getCodexConversation) {
+      setContentConversation(null);
+      return;
+    }
+    setSelectedContentConversationId(current.id);
+    void window.forgerApp.getCodexConversation(current.conversation_id).then(setContentConversation);
+  }, [composingNewContentChat, contentConversations, selectedContentConversationId]);
 
   useEffect(() => {
     if (!window.forgerApp?.onCodexConversationEvent) return undefined;
@@ -134,8 +147,19 @@ export default function App() {
       if (event.conversation.conversationId === conversation?.conversationId) {
         setConversation(event.conversation);
       }
+      if (event.conversation.conversationId === contentConversation?.conversationId) {
+        setContentConversation(event.conversation);
+      }
+      const run = event.conversation.activeRun;
+      const isActiveDesignerConversation =
+        event.conversation.conversationId === conversation?.conversationId ||
+        event.conversation.conversationId === contentConversation?.conversationId;
+      if (detail?.id && isActiveDesignerConversation && run?.status === "completed" && !autoReloadedRunIdsRef.current.has(run.runId)) {
+        autoReloadedRunIdsRef.current.add(run.runId);
+        void loadProject(detail.id);
+      }
     });
-  }, [conversation?.conversationId]);
+  }, [conversation?.conversationId, contentConversation?.conversationId, detail?.id]);
 
   async function loadProjects() {
     setLoading(true);
@@ -167,6 +191,11 @@ export default function App() {
         ? current
         : nextContent?.slides[0]?.id ?? null,
     );
+  }
+
+  async function handleReloadView() {
+    if (!detail) return;
+    await loadProject(detail.id);
   }
 
   async function handleCreateProject(projectDraft: { name: string; description: string }) {
@@ -303,26 +332,35 @@ export default function App() {
     await loadProject(detail.id);
   }
 
-  async function handleCreateConversation() {
+  async function handleCreateConversation(scope: "project" | "content") {
     if (!detail || !window.forgerApp?.createCodexConversation) {
       setError("Forger conversations are not available in this runtime.");
       return null;
     }
+    const content = scope === "content" ? selectedContent : null;
+    if (scope === "content" && !content) return null;
     const created = await window.forgerApp.createCodexConversation({
-      title: detail.name,
-      agentId: AGENT_ID,
-      metadata: { projectId: detail.id },
+      title: content ? `${content.title} chat` : detail.name,
+      agentId: content ? CONTENT_AGENT_ID : AGENT_ID,
+      metadata: content ? { projectId: detail.id, contentId: content.id } : { projectId: detail.id },
     });
     const linked = await addConversation(detail.id, {
       conversation_id: created.conversationId,
-      agent_id: AGENT_ID,
+      agent_id: content ? CONTENT_AGENT_ID : AGENT_ID,
       title: created.title,
-      is_primary: detail.conversations.length === 0,
+      is_primary: content ? contentConversations.length === 0 : projectConversations.length === 0,
+      content_id: content?.id ?? null,
     });
     await loadProject(detail.id);
-    setSelectedConversationId(linked.id);
-    setConversation(created);
-    setComposingNewChat(false);
+    if (content) {
+      setSelectedContentConversationId(linked.id);
+      setContentConversation(created);
+      setComposingNewContentChat(false);
+    } else {
+      setSelectedConversationId(linked.id);
+      setConversation(created);
+      setComposingNewChat(false);
+    }
     return created;
   }
 
@@ -333,9 +371,16 @@ export default function App() {
     setNewMessage("");
   }
 
+  function handleNewContentChatDraft() {
+    setComposingNewContentChat(true);
+    setSelectedContentConversationId(null);
+    setContentConversation(null);
+    setNewContentMessage("");
+  }
+
   async function handleSendMessage() {
     if (!newMessage.trim() || !window.forgerApp?.sendCodexConversationMessage) return;
-    const activeConversation = conversation ?? (await handleCreateConversation());
+    const activeConversation = conversation ?? (await handleCreateConversation("project"));
     if (!activeConversation) return;
     const context = detail
       ? `Designer project id: ${detail.id}\nProject name: ${detail.name}\nUse Designer MCP tools for changes.`
@@ -347,6 +392,22 @@ export default function App() {
     });
     setNewMessage("");
     setConversation(updated);
+  }
+
+  async function handleSendContentMessage() {
+    if (!newContentMessage.trim() || !window.forgerApp?.sendCodexConversationMessage || !selectedContent) return;
+    const activeConversation = contentConversation ?? (await handleCreateConversation("content"));
+    if (!activeConversation) return;
+    const context = detail
+      ? `Designer project id: ${detail.id}\nProject name: ${detail.name}\nDesigner content id: ${selectedContent.id}\nContent title: ${selectedContent.title}\nContent type: ${selectedContent.type}\nUse Designer MCP tools for changes.`
+      : undefined;
+    const updated = await window.forgerApp.sendCodexConversationMessage({
+      conversationId: activeConversation.conversationId,
+      message: newContentMessage.trim(),
+      context,
+    });
+    setNewContentMessage("");
+    setContentConversation(updated);
   }
 
   async function handleReorderProjects(ids: string[]) {
@@ -362,168 +423,55 @@ export default function App() {
     await loadProject(detail.id);
   }
 
-  async function handleExport() {
-    if (!draftContent) return;
-    if (draftContent.type === "presentation") {
-      await exportPdf(draftContent);
-      return;
-    }
-    if (draftContent.type === "animation") {
-      await exportWebm(draftContent);
-      return;
-    }
-    await exportPng(draftContent);
+  async function handleCreateTemplate(draft: { type: Content["type"]; name: string; description: string }) {
+    if (!detail || !draft.name.trim()) return;
+    await createTemplate(detail.id, {
+      type: draft.type,
+      name: draft.name.trim(),
+      description: draft.description.trim() || null,
+      details: [],
+    });
+    await loadProject(detail.id);
   }
 
-  async function exportPng(content: Content) {
-    const dataUrl = await renderContentToPng(content, null);
-    downloadDataUrl(`${content.title || "designer"}.png`, dataUrl);
-  }
-
-  async function exportPdf(content: Content) {
-    const slides = content.slides.filter((slide) => !slide.archived_at);
-    const targets = slides.length > 0 ? slides : [null];
-    const pdf = new jsPDF({ orientation: "landscape", unit: "px", format: [content.width, content.height] });
-    for (const [index, slide] of targets.entries()) {
-      if (index > 0) pdf.addPage([content.width, content.height], "landscape");
-      const dataUrl = await renderContentToPng(content, slide);
-      pdf.addImage(dataUrl, "PNG", 0, 0, content.width, content.height);
-    }
-    pdf.save(`${content.title || "designer"}.pdf`);
-  }
-
-  async function exportWebm(content: Content) {
+  async function handleDeleteTemplate(templateId: string) {
     if (!detail) return;
-    const iframe = await createExportIframe(content, null);
-    const target = iframe.contentDocument?.getElementById("designer-stage") ?? iframe.contentDocument?.body;
-    if (!target) {
-      iframe.remove();
-      return;
-    }
-    const recordingCanvas = document.createElement("canvas");
-    recordingCanvas.width = content.width;
-    recordingCanvas.height = content.height;
-    const context = recordingCanvas.getContext("2d");
-    if (!context) {
-      iframe.remove();
-      return;
-    }
-    const runtimeWindow = iframe.contentWindow as
-      | (Window & {
-          designerAnimationCanvas?: HTMLCanvasElement;
-          designerAnimation?: {
-            active?: boolean;
-            resize?: (dpr?: number, width?: number, height?: number) => void;
-            start?: () => void;
-            stopFrame?: () => void;
-          };
-        })
-      | null;
-    const runtimeCanvas = runtimeWindow?.designerAnimationCanvas;
-    if (runtimeCanvas && runtimeWindow?.designerAnimation?.active) {
-      runtimeWindow?.designerAnimation?.resize?.(WEBM_EXPORT_SCALE, content.width, content.height);
-      runtimeWindow?.designerAnimation?.start?.();
-      const stream = runtimeCanvas.captureStream(WEBM_EXPORT_FPS);
-      const exportPixelCount = content.width * content.height * WEBM_EXPORT_SCALE * WEBM_EXPORT_SCALE;
-      const recorder = new MediaRecorder(stream, {
-        mimeType: webmMimeType(),
-        videoBitsPerSecond: Math.max(300_000_000, exportPixelCount * 160),
-      });
-      const chunks: Blob[] = [];
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunks.push(event.data);
-      };
-      recorder.onstop = () => {
-        runtimeWindow?.designerAnimation?.stopFrame?.();
-        iframe.remove();
-        downloadBlob(`${content.title || "designer"}.webm`, new Blob(chunks, { type: "video/webm" }));
-      };
-      recorder.start(250);
-      setTimeout(() => recorder.stop(), WEBM_EXPORT_SECONDS * 1000);
-      return;
-    }
-    const stream = recordingCanvas.captureStream(WEBM_EXPORT_FPS);
-    const recorder = new MediaRecorder(stream, {
-      mimeType: webmMimeType(),
-      videoBitsPerSecond: Math.max(60_000_000, content.width * content.height * 18),
-    });
-    const chunks: Blob[] = [];
-    recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) chunks.push(event.data);
-    };
-    recorder.onstop = () => downloadBlob(`${content.title || "designer"}.webm`, new Blob(chunks, { type: "video/webm" }));
-    recorder.start(250);
-    let stopped = false;
-    const stopAt = performance.now() + WEBM_EXPORT_SECONDS * 1000;
-    const captureFrame = async () => {
-      if (stopped) return;
-      const dataUrl = await rasterizeElement(target as HTMLElement, content, 1);
-      const image = new window.Image();
-      await new Promise<void>((resolve) => {
-        image.onload = () => resolve();
-        image.src = dataUrl;
-      });
-      context.clearRect(0, 0, recordingCanvas.width, recordingCanvas.height);
-      context.drawImage(image, 0, 0, recordingCanvas.width, recordingCanvas.height);
-      if (performance.now() >= stopAt) {
-        stopped = true;
-        recorder.stop();
-        iframe.remove();
-        return;
-      }
-      window.setTimeout(captureFrame, 1000 / 15);
-    };
-    void captureFrame();
+    if (!window.confirm("Delete this template and its details?")) return;
+    await deleteTemplate(templateId);
+    await loadProject(detail.id);
   }
 
-  async function createExportIframe(content: Content, slide: ContentSlide | null) {
-    if (!detail) throw new Error("Project detail missing");
-    const iframe = document.createElement("iframe");
-    iframe.style.position = "fixed";
-    iframe.style.left = "-10000px";
-    iframe.style.top = "0";
-    iframe.style.width = `${content.width}px`;
-    iframe.style.height = `${content.height}px`;
-    iframe.sandbox.add("allow-scripts", "allow-same-origin");
-    document.body.appendChild(iframe);
-    await new Promise<void>((resolve) => {
-      iframe.onload = () => resolve();
-      iframe.srcdoc = renderDocument(content, detail.assets, slide);
+  async function handleCreateTemplateDetail(
+    templateId: string,
+    draft: { name: string; description: string },
+    source: Content | null,
+  ) {
+    if (!detail || !draft.name.trim()) return;
+    const width = source?.width ?? 1200;
+    const height = source?.height ?? 800;
+    await createTemplateDetail(templateId, {
+      name: draft.name.trim(),
+      description: draft.description.trim() || null,
+      width,
+      height,
+      html: source?.html ?? "",
+      css: source?.css ?? "",
+      js: source?.js ?? null,
+      settings: source?.settings ?? {},
+      parameters: source?.parameters ?? [],
     });
-    await new Promise((resolve) => window.requestAnimationFrame(() => resolve(null)));
-    return iframe;
+    await loadProject(detail.id);
   }
 
-  async function renderContentToPng(content: Content, slide: ContentSlide | null) {
-    const iframe = await createExportIframe(content, slide);
-    const target = iframe.contentDocument?.getElementById("designer-stage") ?? iframe.contentDocument?.body;
-    const dataUrl = await rasterizeElement(target as HTMLElement, content, 2);
-    iframe.remove();
-    return dataUrl;
+  async function handleDeleteTemplateDetail(detailId: string) {
+    if (!detail) return;
+    await deleteTemplateDetail(detailId);
+    await loadProject(detail.id);
   }
 
-  async function rasterizeElement(target: HTMLElement, content: Content, pixelRatio: number) {
-    await new Promise((resolve) => window.requestAnimationFrame(() => resolve(null)));
-    const canvas = await html2canvas(target, {
-      backgroundColor: null,
-      width: content.width,
-      height: content.height,
-      windowWidth: content.width,
-      windowHeight: content.height,
-      scale: pixelRatio,
-      useCORS: true,
-      logging: false,
-    });
-    const dataUrl = canvas.toDataURL("image/png");
-    if (dataUrl && dataUrl !== "data:,") {
-      return dataUrl;
-    }
-    return toPng(target, {
-      cacheBust: true,
-      pixelRatio,
-      width: content.width,
-      height: content.height,
-    });
+  async function handleExport() {
+    if (!draftContent || !detail) return;
+    await exportContent(draftContent, detail.assets);
   }
 
   return (
@@ -584,7 +532,13 @@ export default function App() {
                 overflow: view === "project" ? "hidden" : "visible",
               }}
             >
-              {view !== "content" ? <ProjectHeader detail={detail} onDeleteProject={view === "project" ? handleDeleteProject : undefined} /> : null}
+              {view !== "content" ? (
+                <ProjectHeader
+                  detail={detail}
+                  onDeleteProject={view === "project" ? handleDeleteProject : undefined}
+                  onReload={handleReloadView}
+                />
+              ) : null}
 
               {view === "project" ? (
                 <Box
@@ -604,13 +558,24 @@ export default function App() {
                     <Tab value="chat" label="Chat" />
                     <Tab value="notes" label="Notes" />
                     <Tab value="assets" label="Assets" />
+                    <Tab value="templates" label="Templates" />
                   </Tabs>
                   <Box sx={{ minWidth: 0, minHeight: 0, overflow: projectTab === "chat" ? "hidden" : "auto", pt: 2 }}>
                   {projectTab === "notes" ? <NotesPanel notes={detail.notes} draft={newNote} onDraftChange={setNewNote} onAddNote={handleAddNote} /> : null}
                   {projectTab === "assets" ? <AssetsPanel assets={detail.assets} onUploadAsset={handleUploadAsset} /> : null}
+                  {projectTab === "templates" ? (
+                    <TemplatesPanel
+                      templates={detail.templates}
+                      currentContent={draftContent}
+                      onCreateTemplate={handleCreateTemplate}
+                      onDeleteTemplate={handleDeleteTemplate}
+                      onCreateDetail={handleCreateTemplateDetail}
+                      onDeleteDetail={handleDeleteTemplateDetail}
+                    />
+                  ) : null}
                   {projectTab === "chat" ? (
                     <ChatPanel
-                      conversations={detail.conversations}
+                      conversations={projectConversations}
                       selectedConversationId={selectedConversationId}
                       conversation={conversation}
                       draft={newMessage}
@@ -621,6 +586,8 @@ export default function App() {
                       onStartNewConversation={handleNewChatDraft}
                       onDraftChange={setNewMessage}
                       onSendMessage={handleSendMessage}
+                      title="Project chat"
+                      emptyText="Write a message to start a new project chat."
                     />
                   ) : null}
                   </Box>
@@ -678,6 +645,24 @@ export default function App() {
                   onSaveContent={handleSaveContent}
                   onExport={handleExport}
                   onPresent={() => setPresenting(true)}
+                  onReload={handleReloadView}
+                  contentChat={
+                    <ChatPanel
+                      conversations={contentConversations}
+                      selectedConversationId={selectedContentConversationId}
+                      conversation={contentConversation}
+                      draft={newContentMessage}
+                      onSelectConversation={(conversationId) => {
+                        setComposingNewContentChat(false);
+                        setSelectedContentConversationId(conversationId);
+                      }}
+                      onStartNewConversation={handleNewContentChatDraft}
+                      onDraftChange={setNewContentMessage}
+                      onSendMessage={handleSendContentMessage}
+                      title="Content chat"
+                      emptyText="Write a message to start a new content chat."
+                    />
+                  }
                 />
               ) : null}
             </Stack>

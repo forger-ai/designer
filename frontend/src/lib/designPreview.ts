@@ -3,6 +3,7 @@ import { Content, ContentSlide, ContentType, Parameter, ProjectAsset } from "../
 import { animationRuntimeScript } from "./animationRuntime";
 
 export const AGENT_ID = "designer-project-agent";
+export const CONTENT_AGENT_ID = "designer-content-agent";
 
 export const starterHtml: Record<ContentType, string> = {
   image:
@@ -10,6 +11,8 @@ export const starterHtml: Record<ContentType, string> = {
   presentation:
     '<p class="eyebrow">{{parameter:eyebrow}}</p><h1>{{parameter:title}}</h1><p>{{parameter:subtitle}}</p>',
   animation: "",
+  doc:
+    '<article class="designer-doc"><section class="designer-doc-page"><header class="doc-header"><p class="eyebrow">{{parameter:eyebrow}}</p><h1>{{parameter:title}}</h1><p class="lede">{{parameter:summary}}</p></header><section><h2>{{parameter:section}}</h2><p>{{parameter:body}}</p></section></section></article>',
 };
 
 export const starterCss: Record<ContentType, string> = {
@@ -19,6 +22,8 @@ export const starterCss: Record<ContentType, string> = {
     "body { margin: 0; font-family: Inter, system-ui, sans-serif; background: #111; } .designer-stage { box-sizing: border-box; padding: 108px; background: #fbfaf6; color: #17201b; display: flex; flex-direction: column; justify-content: center; gap: 32px; } .eyebrow { color: {{parameter:accent}}; font-weight: 700; text-transform: uppercase; } h1 { font-size: 126px; line-height: 1; margin: 0; letter-spacing: 0; } h2 { font-size: 96px; margin: 0; letter-spacing: 0; } p { font-size: 42px; max-width: 1290px; margin: 0; }",
   animation:
     "body { margin: 0; overflow: hidden; background: #101418; font-family: Inter, system-ui, sans-serif; } .designer-stage { background: #101418; overflow: hidden; position: relative; }",
+  doc:
+    "body { margin: 0; font-family: Inter, system-ui, sans-serif; background: {{parameter:workspace_background}}; color: {{parameter:text_color}}; } .designer-stage { background: {{parameter:workspace_background}}; color: {{parameter:text_color}}; line-height: 1.55; } .designer-doc { display: flex; flex-direction: column; gap: 32px; } .designer-doc-page { width: 794px; min-height: 1123px; box-sizing: border-box; padding: 64px 68px 72px; background: {{parameter:page_background}}; color: {{parameter:text_color}}; page-break-after: always; break-after: page; } .designer-doc-page:last-child { page-break-after: auto; break-after: auto; } .eyebrow { margin: 0 0 14px; color: {{parameter:accent_color}}; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0; } h1 { color: {{parameter:heading_color}}; font-size: 32px; line-height: 1.15; margin: 0; letter-spacing: 0; } .lede { margin: 14px 0 0; max-width: 620px; color: {{parameter:muted_text_color}}; font-size: 15px; line-height: 1.55; } h2 { color: {{parameter:accent_color}}; font-size: 18px; line-height: 1.25; margin: 28px 0 10px; letter-spacing: 0; } p, li { font-size: 14px; line-height: 1.55; } p { margin: 0 0 10px; }",
 };
 
 export const starterJs =
@@ -71,6 +76,18 @@ export const starterParameters: Parameter[] = [
   { name: "subtitle", type: "text", value: "A local HTML design generated with project memory." },
   { name: "direction", type: "text", value: "Keep the composition clean, useful, and export-ready." },
   { name: "accent", type: "color", value: "#0f766e" },
+  { name: "page_background", type: "color", value: "#ffffff" },
+  { name: "workspace_background", type: "color", value: "#f3f4f6" },
+  { name: "text_color", type: "color", value: "#1f2937" },
+  { name: "heading_color", type: "color", value: "#111827" },
+  { name: "muted_text_color", type: "color", value: "#4b5563" },
+  { name: "accent_color", type: "color", value: "#0f766e" },
+  { name: "rule_color", type: "color", value: "#d9dee7" },
+  { name: "toc_background", type: "color", value: "#f8fafc" },
+  { name: "toc_border_color", type: "color", value: "#d9e2ec" },
+  { name: "summary", type: "text", value: "A local document generated with project memory." },
+  { name: "section", type: "text", value: "Section" },
+  { name: "body", type: "text", value: "Write the document body here." },
 ];
 
 export function assetUrl(asset: ProjectAsset) {
@@ -122,7 +139,9 @@ export function renderDocument(
   const css = resolveTokens(bodyCss, parameters, assets);
   const js = resolveTokens(bodyJs, parameters, assets);
   const previewCss = options.fitViewport
-    ? "body{display:block}.designer-preview-scale{width:100%;height:100%}.designer-stage{width:100%;height:100%}"
+    ? content.type === "doc"
+      ? `html,body{height:100%;overflow:auto;background:#f3f4f6}.designer-preview-scale{width:${content.width}px;height:auto}.designer-stage{width:${content.width}px;min-height:${content.height}px;height:auto;overflow:visible;background:#f3f4f6}`
+      : "body{display:block}.designer-preview-scale{width:100%;height:100%}.designer-stage{width:100%;height:100%}"
     : "";
   const previewDebugScript = `(() => {
     const serialize = (value) => {
@@ -162,7 +181,11 @@ export function renderDocument(
     content.type === "animation"
       ? ""
       : ".designer-stage>:not(.designer-runtime-canvas){position:relative;z-index:3}";
-  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden}.designer-preview-scale{width:${content.width}px;height:${content.height}px}.designer-stage{width:${content.width}px;height:${content.height}px;position:relative;box-sizing:border-box;overflow:hidden;isolation:isolate}.designer-runtime-canvas{position:absolute!important;left:0!important;top:0!important;width:100%!important;height:100%!important;display:block!important;z-index:10!important;pointer-events:none!important;opacity:1!important;visibility:visible!important}${stageChildrenCss}${previewCss}${css}</style></head><body><div id="designer-preview-scale" class="designer-preview-scale"><main id="designer-stage" class="designer-stage" data-designer-width="${content.width}" data-designer-height="${content.height}" data-designer-preview="${options.fitViewport ? "true" : "false"}">${html}</main></div><script>${previewDebugScript}</script><script>${animationRuntime}</script><script>${js}</script></body></html>`;
+  const documentCss =
+    content.type === "doc"
+      ? `html,body{height:auto;overflow:visible}.designer-preview-scale{height:auto}.designer-stage{min-height:${content.height}px;height:auto;overflow:visible}.designer-doc-page{width:${content.width}px;min-height:${content.height}px;box-sizing:border-box;break-after:page;page-break-after:always}.designer-doc-page+.designer-doc-page{margin-top:32px}.designer-doc-page:last-child{break-after:auto;page-break-after:auto}`
+      : "";
+  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden}.designer-preview-scale{width:${content.width}px;height:${content.height}px}.designer-stage{width:${content.width}px;height:${content.height}px;position:relative;box-sizing:border-box;overflow:hidden;isolation:isolate}.designer-runtime-canvas{position:absolute!important;left:0!important;top:0!important;width:100%!important;height:100%!important;display:block!important;z-index:10!important;pointer-events:none!important;opacity:1!important;visibility:visible!important}${stageChildrenCss}${documentCss}${previewCss}${css}</style></head><body><div id="designer-preview-scale" class="designer-preview-scale"><main id="designer-stage" class="designer-stage" data-designer-width="${content.width}" data-designer-height="${content.height}" data-designer-preview="${options.fitViewport ? "true" : "false"}">${html}</main></div><script>${previewDebugScript}</script><script>${animationRuntime}</script><script>${js}</script></body></html>`;
 }
 
 export function downloadDataUrl(filename: string, dataUrl: string) {

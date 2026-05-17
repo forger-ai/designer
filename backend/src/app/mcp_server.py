@@ -7,7 +7,7 @@ from sqlmodel import Session, select
 from app.database import engine
 from app.database_ext import init_app_db
 from app.mcp_runtime import ToolError, ToolRegistry, main
-from app.models import Content, ContentSlide, Project, ProjectAsset, ProjectConversation, ProjectNote, utcnow
+from app.models import Content, ContentSlide, Project, ProjectAsset, ProjectConversation, ProjectNote, Template, TemplateDetail, utcnow
 from app.routes.designer import (
     _asset_read,
     _content_read,
@@ -17,6 +17,8 @@ from app.routes.designer import (
     _project_read,
     _replace_parameters,
     _slide_read,
+    _template_detail_read,
+    _template_read,
 )
 from app.schemas import (
     ContentPatch,
@@ -25,6 +27,10 @@ from app.schemas import (
     ContentWrite,
     ProjectNoteWrite,
     ProjectWrite,
+    TemplateDetailPatch,
+    TemplateDetailWrite,
+    TemplatePatch,
+    TemplateWrite,
     dump_json_value,
 )
 
@@ -68,6 +74,8 @@ def _slide_or_error(session: Session, slide_id: str) -> ContentSlide:
 def _default_size(content_type: str) -> tuple[int, int]:
     if content_type == "presentation":
         return 1920, 1080
+    if content_type == "doc":
+        return 794, 1123
     return 1200, 800
 
 
@@ -154,6 +162,9 @@ def get_project(args: dict[str, Any]) -> dict[str, Any]:
         contents = session.exec(
             select(Content).where(Content.project_id == project_id).order_by(Content.updated_at.desc())
         ).all()
+        templates = session.exec(
+            select(Template).where(Template.project_id == project_id).order_by(Template.position, Template.updated_at.desc())
+        ).all()
         return {
             "success": True,
             "project": _dump(_project_read(project)),
@@ -161,6 +172,7 @@ def get_project(args: dict[str, Any]) -> dict[str, Any]:
             "conversations": [_dump(_conversation_read(conversation)) for conversation in conversations],
             "assets": [_dump(_asset_read(asset)) for asset in assets],
             "contents": [_dump(_content_read(session, content)) for content in contents],
+            "templates": [_dump(_template_read(session, template)) for template in templates],
         }
 
 
@@ -217,7 +229,10 @@ def add_project_note(args: dict[str, Any]) -> dict[str, Any]:
     "List Desktop conversation links for a Designer project.",
     {
         "type": "object",
-        "properties": {"project_id": {"type": "string"}},
+        "properties": {
+            "project_id": {"type": "string"},
+            "content_id": {"type": ["string", "null"]},
+        },
         "required": ["project_id"],
         "additionalProperties": False,
     },
@@ -225,11 +240,15 @@ def add_project_note(args: dict[str, Any]) -> dict[str, Any]:
 def list_project_conversations(args: dict[str, Any]) -> dict[str, Any]:
     init_app_db()
     project_id = _require_string(args, "project_id")
+    content_id = args.get("content_id") if isinstance(args.get("content_id"), str) else None
     with Session(engine) as session:
         _project_or_error(session, project_id)
-        rows = session.exec(
-            select(ProjectConversation).where(ProjectConversation.project_id == project_id)
-        ).all()
+        statement = select(ProjectConversation).where(ProjectConversation.project_id == project_id)
+        if content_id:
+            statement = statement.where(ProjectConversation.content_id == content_id)
+        else:
+            statement = statement.where(ProjectConversation.content_id == None)  # noqa: E711
+        rows = session.exec(statement).all()
         return {"success": True, "conversations": [_dump(_conversation_read(row)) for row in rows]}
 
 
@@ -281,7 +300,7 @@ def describe_project_asset(args: dict[str, Any]) -> dict[str, Any]:
         "type": "object",
         "properties": {
             "project_id": {"type": "string"},
-            "type": {"type": "string", "enum": ["image", "presentation", "animation"]},
+            "type": {"type": "string", "enum": ["image", "presentation", "animation", "doc"]},
         },
         "required": ["project_id"],
         "additionalProperties": False,
@@ -307,7 +326,7 @@ def list_content(args: dict[str, Any]) -> dict[str, Any]:
         "type": "object",
         "properties": {
             "project_id": {"type": "string"},
-            "type": {"type": "string", "enum": ["image", "presentation", "animation"]},
+            "type": {"type": "string", "enum": ["image", "presentation", "animation", "doc"]},
             "title": {"type": "string"},
             "html": {"type": "string"},
             "css": {"type": "string"},
@@ -621,6 +640,300 @@ def archive_slide(args: dict[str, Any]) -> dict[str, Any]:
         session.commit()
         session.refresh(slide)
         return {"success": True, "slide": _dump(_slide_read(session, slide))}
+
+
+@registry.tool(
+    "list_templates",
+    "List reusable Designer templates for a project.",
+    {
+        "type": "object",
+        "properties": {
+            "project_id": {"type": "string"},
+            "type": {"type": "string", "enum": ["image", "presentation", "animation", "doc"]},
+        },
+        "required": ["project_id"],
+        "additionalProperties": False,
+    },
+)
+def list_templates(args: dict[str, Any]) -> dict[str, Any]:
+    init_app_db()
+    project_id = _require_string(args, "project_id")
+    template_type = args.get("type") if isinstance(args.get("type"), str) else None
+    with Session(engine) as session:
+        _project_or_error(session, project_id)
+        rows = session.exec(
+            select(Template).where(Template.project_id == project_id).order_by(Template.position, Template.updated_at.desc())
+        ).all()
+        templates = [row for row in rows if template_type is None or row.type == template_type]
+        return {"success": True, "templates": [_dump(_template_read(session, row)) for row in templates]}
+
+
+@registry.tool(
+    "get_template",
+    "Get one reusable Designer template with all details.",
+    {
+        "type": "object",
+        "properties": {"template_id": {"type": "string"}},
+        "required": ["template_id"],
+        "additionalProperties": False,
+    },
+)
+def get_template(args: dict[str, Any]) -> dict[str, Any]:
+    init_app_db()
+    template_id = _require_string(args, "template_id")
+    with Session(engine) as session:
+        template = session.get(Template, template_id)
+        if not template:
+            raise ToolError("Template not found", code="not_found")
+        return {"success": True, "template": _dump(_template_read(session, template))}
+
+
+@registry.tool(
+    "create_template",
+    "Create a reusable Designer template.",
+    {
+        "type": "object",
+        "properties": {
+            "project_id": {"type": "string"},
+            "type": {"type": "string", "enum": ["image", "presentation", "animation", "doc"]},
+            "name": {"type": "string"},
+            "description": {"type": ["string", "null"]},
+            "position": {"type": "number"},
+            "details": {"type": "array"},
+        },
+        "required": ["project_id", "type", "name"],
+        "additionalProperties": False,
+    },
+)
+def create_template(args: dict[str, Any]) -> dict[str, Any]:
+    init_app_db()
+    project_id = _require_string(args, "project_id")
+    payload = TemplateWrite(**{key: value for key, value in args.items() if key != "project_id"})
+    with Session(engine) as session:
+        _project_or_error(session, project_id)
+        template = Template(
+            project_id=project_id,
+            type=payload.type,
+            name=payload.name.strip(),
+            description=payload.description,
+            position=payload.position,
+        )
+        session.add(template)
+        session.commit()
+        session.refresh(template)
+        for position, detail_payload in enumerate(payload.details):
+            detail = TemplateDetail(
+                template_id=template.id,
+                name=detail_payload.name.strip(),
+                description=detail_payload.description,
+                width=detail_payload.width,
+                height=detail_payload.height,
+                html=detail_payload.html,
+                css=detail_payload.css,
+                js=detail_payload.js,
+                settings_json=dump_json_value(detail_payload.settings),
+                parameters_json=dump_json_value([parameter.model_dump() for parameter in detail_payload.parameters]),
+                position=position,
+            )
+            session.add(detail)
+        session.commit()
+        session.refresh(template)
+        return {"success": True, "template": _dump(_template_read(session, template))}
+
+
+@registry.tool(
+    "update_template",
+    "Update reusable Designer template metadata.",
+    {
+        "type": "object",
+        "properties": {
+            "template_id": {"type": "string"},
+            "type": {"type": "string", "enum": ["image", "presentation", "animation", "doc"]},
+            "name": {"type": "string"},
+            "description": {"type": ["string", "null"]},
+            "position": {"type": "number"},
+        },
+        "required": ["template_id"],
+        "additionalProperties": False,
+    },
+)
+def update_template(args: dict[str, Any]) -> dict[str, Any]:
+    init_app_db()
+    template_id = _require_string(args, "template_id")
+    payload = TemplatePatch(**{key: value for key, value in args.items() if key != "template_id"})
+    with Session(engine) as session:
+        template = session.get(Template, template_id)
+        if not template:
+            raise ToolError("Template not found", code="not_found")
+        if payload.type is not None:
+            template.type = payload.type
+        if payload.name is not None:
+            template.name = payload.name.strip()
+        if "description" in args:
+            template.description = payload.description
+        if payload.position is not None:
+            template.position = payload.position
+        template.updated_at = utcnow()
+        session.add(template)
+        session.commit()
+        session.refresh(template)
+        return {"success": True, "template": _dump(_template_read(session, template))}
+
+
+@registry.tool(
+    "delete_template",
+    "Delete one reusable Designer template.",
+    {
+        "type": "object",
+        "properties": {"template_id": {"type": "string"}},
+        "required": ["template_id"],
+        "additionalProperties": False,
+    },
+)
+def delete_template(args: dict[str, Any]) -> dict[str, Any]:
+    init_app_db()
+    template_id = _require_string(args, "template_id")
+    with Session(engine) as session:
+        template = session.get(Template, template_id)
+        if not template:
+            raise ToolError("Template not found", code="not_found")
+        details = session.exec(select(TemplateDetail).where(TemplateDetail.template_id == template.id)).all()
+        for detail in details:
+            session.delete(detail)
+        session.flush()
+        session.delete(template)
+        session.commit()
+        return {"success": True}
+
+
+@registry.tool(
+    "create_template_detail",
+    "Create one reusable Designer template detail.",
+    {
+        "type": "object",
+        "properties": {
+            "template_id": {"type": "string"},
+            "name": {"type": "string"},
+            "description": {"type": ["string", "null"]},
+            "width": {"type": "number"},
+            "height": {"type": "number"},
+            "html": {"type": "string"},
+            "css": {"type": "string"},
+            "js": {"type": ["string", "null"]},
+            "settings": {"type": "object"},
+            "parameters": {"type": "array"},
+            "position": {"type": "number"},
+        },
+        "required": ["template_id", "name"],
+        "additionalProperties": False,
+    },
+)
+def create_template_detail(args: dict[str, Any]) -> dict[str, Any]:
+    init_app_db()
+    template_id = _require_string(args, "template_id")
+    payload = TemplateDetailWrite(**{key: value for key, value in args.items() if key != "template_id"})
+    with Session(engine) as session:
+        template = session.get(Template, template_id)
+        if not template:
+            raise ToolError("Template not found", code="not_found")
+        detail = TemplateDetail(
+            template_id=template_id,
+            name=payload.name.strip(),
+            description=payload.description,
+            width=payload.width,
+            height=payload.height,
+            html=payload.html,
+            css=payload.css,
+            js=payload.js,
+            settings_json=dump_json_value(payload.settings),
+            parameters_json=dump_json_value([parameter.model_dump() for parameter in payload.parameters]),
+            position=payload.position,
+        )
+        session.add(detail)
+        template.updated_at = utcnow()
+        session.add(template)
+        session.commit()
+        session.refresh(detail)
+        return {"success": True, "detail": _dump(_template_detail_read(detail))}
+
+
+@registry.tool(
+    "update_template_detail",
+    "Update one reusable Designer template detail.",
+    {
+        "type": "object",
+        "properties": {
+            "detail_id": {"type": "string"},
+            "name": {"type": "string"},
+            "description": {"type": ["string", "null"]},
+            "width": {"type": "number"},
+            "height": {"type": "number"},
+            "html": {"type": "string"},
+            "css": {"type": "string"},
+            "js": {"type": ["string", "null"]},
+            "settings": {"type": "object"},
+            "parameters": {"type": "array"},
+            "position": {"type": "number"},
+        },
+        "required": ["detail_id"],
+        "additionalProperties": False,
+    },
+)
+def update_template_detail(args: dict[str, Any]) -> dict[str, Any]:
+    init_app_db()
+    detail_id = _require_string(args, "detail_id")
+    payload = TemplateDetailPatch(**{key: value for key, value in args.items() if key != "detail_id"})
+    with Session(engine) as session:
+        detail = session.get(TemplateDetail, detail_id)
+        if not detail:
+            raise ToolError("Template detail not found", code="not_found")
+        if payload.name is not None:
+            detail.name = payload.name.strip()
+        if "description" in args:
+            detail.description = payload.description
+        if payload.width is not None:
+            detail.width = payload.width
+        if payload.height is not None:
+            detail.height = payload.height
+        if payload.html is not None:
+            detail.html = payload.html
+        if payload.css is not None:
+            detail.css = payload.css
+        if "js" in args:
+            detail.js = payload.js
+        if payload.settings is not None:
+            detail.settings_json = dump_json_value(payload.settings)
+        if payload.parameters is not None:
+            detail.parameters_json = dump_json_value([parameter.model_dump() for parameter in payload.parameters])
+        if payload.position is not None:
+            detail.position = payload.position
+        detail.updated_at = utcnow()
+        session.add(detail)
+        session.commit()
+        session.refresh(detail)
+        return {"success": True, "detail": _dump(_template_detail_read(detail))}
+
+
+@registry.tool(
+    "delete_template_detail",
+    "Delete one reusable Designer template detail.",
+    {
+        "type": "object",
+        "properties": {"detail_id": {"type": "string"}},
+        "required": ["detail_id"],
+        "additionalProperties": False,
+    },
+)
+def delete_template_detail(args: dict[str, Any]) -> dict[str, Any]:
+    init_app_db()
+    detail_id = _require_string(args, "detail_id")
+    with Session(engine) as session:
+        detail = session.get(TemplateDetail, detail_id)
+        if not detail:
+            raise ToolError("Template detail not found", code="not_found")
+        session.delete(detail)
+        session.commit()
+        return {"success": True}
 
 
 @registry.tool(

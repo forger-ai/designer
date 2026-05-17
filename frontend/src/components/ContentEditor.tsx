@@ -1,5 +1,5 @@
-import { RefObject, useEffect, useState } from "react";
-import { Add, Archive, BugReport, ChevronLeft, ChevronRight, ContentCopy, Download, PresentToAll, Save } from "@mui/icons-material";
+import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
+import { Add, Archive, BugReport, ChevronLeft, ChevronRight, ContentCopy, Download, PresentToAll, Refresh, Save } from "@mui/icons-material";
 import {
   Badge,
   Box,
@@ -7,6 +7,8 @@ import {
   IconButton,
   Paper,
   Stack,
+  Tab,
+  Tabs,
   TextField,
   Tooltip,
   Typography,
@@ -29,6 +31,8 @@ interface Props {
   onSaveContent: () => void;
   onExport: () => void;
   onPresent: () => void;
+  onReload: () => void;
+  contentChat?: ReactNode;
 }
 
 interface PreviewLog {
@@ -52,14 +56,47 @@ export function ContentEditor({
   onSaveContent,
   onExport,
   onPresent,
+  onReload,
+  contentChat,
 }: Props) {
   const [propertiesOpen, setPropertiesOpen] = useState(true);
+  const [panelTab, setPanelTab] = useState<"properties" | "chat">("properties");
   const [debugOpen, setDebugOpen] = useState(false);
   const [previewLogs, setPreviewLogs] = useState<PreviewLog[]>([]);
+  const previewFrameRef = useRef<HTMLDivElement | null>(null);
+  const [docPreviewScale, setDocPreviewScale] = useState(1);
   const previewSrc = draftContent ? renderDocument(draftContent, assets, selectedSlide, { fitViewport: true }) : "";
   const effectiveParameters = selectedSlide ? selectedSlide.parameters : draftContent?.parameters;
   const isPortrait = draftContent ? draftContent.height > draftContent.width : false;
+  const isDoc = draftContent?.type === "doc";
   const errorCount = previewLogs.filter((log) => log.level === "error").length;
+  const animationDurationSeconds = Number(draftContent?.settings.durationSeconds ?? 6);
+
+  useEffect(() => {
+    if (!isDoc || !draftContent) {
+      setDocPreviewScale(1);
+      return undefined;
+    }
+
+    const updateScale = () => {
+      const node = previewFrameRef.current;
+      if (!node) return;
+      const rect = node.getBoundingClientRect();
+      const availableWidth = Math.max(1, rect.width - 32);
+      const availableHeight = Math.max(1, rect.height - 32);
+      const nextScale = Math.min(1, availableWidth / draftContent.width, availableHeight / draftContent.height);
+      setDocPreviewScale(Math.max(0.1, nextScale));
+    };
+
+    updateScale();
+    const observer = new ResizeObserver(updateScale);
+    if (previewFrameRef.current) observer.observe(previewFrameRef.current);
+    window.addEventListener("resize", updateScale);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updateScale);
+    };
+  }, [draftContent?.height, draftContent?.width, isDoc, draftContent]);
 
   useEffect(() => {
     setPreviewLogs([]);
@@ -123,6 +160,17 @@ export function ContentEditor({
     });
   }
 
+  function updateContentSetting(name: string, value: unknown) {
+    if (!draftContent) return;
+    onDraftChange({
+      ...draftContent,
+      settings: {
+        ...draftContent.settings,
+        [name]: value,
+      },
+    });
+  }
+
   return (
     <Box
       sx={{
@@ -148,6 +196,9 @@ export function ContentEditor({
                 <Tooltip title="Save">
                   <IconButton onClick={onSaveContent} disabled={saving}><Save /></IconButton>
                 </Tooltip>
+                <Tooltip title="Reload view">
+                  <IconButton onClick={onReload}><Refresh /></IconButton>
+                </Tooltip>
                 <Tooltip title="Export">
                   <IconButton onClick={onExport}><Download /></IconButton>
                 </Tooltip>
@@ -166,25 +217,28 @@ export function ContentEditor({
               </Stack>
             </Stack>
             <Box
+              ref={previewFrameRef}
               sx={{
                 border: 1,
                 borderColor: "divider",
                 height: { xs: 360, md: "min(72vh, calc(100vh - 170px))" },
-                overflow: "hidden",
-                bgcolor: "#202124",
+                overflow: isDoc ? "auto" : "hidden",
+                bgcolor: isDoc ? "#f3f4f6" : "#202124",
                 display: "grid",
-                placeItems: "center",
+                placeItems: isDoc ? "start center" : "center",
                 p: 2,
               }}
             >
               <Box
                 sx={{
-                  aspectRatio: `${draftContent.width} / ${draftContent.height}`,
-                  width: isPortrait ? "auto" : "100%",
-                  height: isPortrait ? "100%" : "auto",
-                  maxWidth: "100%",
-                  maxHeight: "100%",
-                  bgcolor: "background.paper",
+                  aspectRatio: isDoc ? "auto" : `${draftContent.width} / ${draftContent.height}`,
+                  width: isDoc ? `${draftContent.width * docPreviewScale}px` : isPortrait ? "auto" : "100%",
+                  height: isDoc ? `${draftContent.height * docPreviewScale}px` : isPortrait ? "100%" : "auto",
+                  maxWidth: isDoc ? "none" : "100%",
+                  maxHeight: isDoc ? "none" : "100%",
+                  bgcolor: isDoc ? "transparent" : "background.paper",
+                  position: "relative",
+                  flex: "0 0 auto",
                 }}
               >
                 <iframe
@@ -193,11 +247,13 @@ export function ContentEditor({
                   srcDoc={previewSrc}
                   sandbox="allow-scripts allow-same-origin"
                   style={{
-                    width: "100%",
-                    height: "100%",
+                    width: isDoc ? `${draftContent.width}px` : "100%",
+                    height: isDoc ? `${draftContent.height}px` : "100%",
                     border: 0,
                     display: "block",
-                    background: "#202124",
+                    background: isDoc ? "#f3f4f6" : "#202124",
+                    transform: isDoc ? `scale(${docPreviewScale})` : undefined,
+                    transformOrigin: isDoc ? "top left" : undefined,
                   }}
                 />
               </Box>
@@ -272,7 +328,9 @@ export function ContentEditor({
           height: { lg: "calc(100vh - 48px)" },
           position: { lg: "sticky" },
           top: 24,
-          overflow: "auto",
+          overflow: "hidden",
+          display: "grid",
+          gridTemplateRows: propertiesOpen ? "auto auto minmax(0, 1fr)" : "auto",
         }}
       >
         <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: propertiesOpen ? 1.5 : 0 }}>
@@ -285,11 +343,37 @@ export function ContentEditor({
         </Stack>
         {propertiesOpen ? (
           <>
+        <Tabs value={panelTab} onChange={(_, value) => setPanelTab(value)} sx={{ mb: 1.5, minHeight: 36, flexShrink: 0 }}>
+          <Tab value="properties" label="Properties" sx={{ minHeight: 36 }} />
+          <Tab value="chat" label="Chat" sx={{ minHeight: 36 }} />
+        </Tabs>
+        {panelTab === "chat" ? (
+          <Box sx={{ minHeight: 0, overflow: "hidden" }}>
+            {contentChat}
+          </Box>
+        ) : (
+          <Box sx={{ minHeight: 0, overflow: "auto", pr: 0.5 }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>Canvas size</Typography>
         <Stack spacing={1.25} sx={{ mt: 1.25 }}>
           <TextField label="Width" type="number" value={draftContent?.width ?? ""} onChange={(event) => draftContent && onDraftChange({ ...draftContent, width: Number(event.target.value) })} size="small" />
           <TextField label="Height" type="number" value={draftContent?.height ?? ""} onChange={(event) => draftContent && onDraftChange({ ...draftContent, height: Number(event.target.value) })} size="small" />
         </Stack>
+        {draftContent?.type === "animation" ? (
+          <>
+            <Typography variant="subtitle2" sx={{ fontWeight: 800, mt: 2 }}>Animation</Typography>
+            <TextField
+              label="Duration"
+              type="number"
+              value={Number.isFinite(animationDurationSeconds) ? animationDurationSeconds : 6}
+              onChange={(event) => updateContentSetting("durationSeconds", Math.min(300, Math.max(0.5, Number(event.target.value) || 0.5)))}
+              size="small"
+              inputProps={{ min: 0.5, max: 300, step: 0.5 }}
+              helperText="Seconds used when recording WebM."
+              sx={{ mt: 1.25 }}
+              fullWidth
+            />
+          </>
+        ) : null}
         {draftContent?.type === "presentation" ? (
           <Stack spacing={1} sx={{ mt: 1.5 }}>
             <Button startIcon={<Add />} variant="outlined" onClick={onCreateSlide}>New slide</Button>
@@ -333,6 +417,8 @@ export function ContentEditor({
           ))}
           {draftContent ? <Button startIcon={<Add />} onClick={addParameter}>Add parameter</Button> : null}
         </Stack>
+          </Box>
+        )}
           </>
         ) : null}
       </Paper>

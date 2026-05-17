@@ -31,6 +31,7 @@ class ProjectNote(SQLModel, table=True):
 class ProjectConversation(SQLModel, table=True):
     id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
     project_id: str = Field(foreign_key="project.id", index=True)
+    content_id: str | None = Field(default=None, foreign_key="content.id", index=True)
     conversation_id: str = Field(index=True, unique=True, min_length=1, max_length=160)
     agent_id: str = Field(default="designer-project-agent", max_length=120)
     title: str = Field(default="Project chat", max_length=160)
@@ -92,3 +93,31 @@ class Parameter(SQLModel, table=True):
     value_json: str = Field(default="null", max_length=100000)
     config_json: str | None = Field(default=None, max_length=100000)
     position: int = Field(default=0, ge=0)
+
+
+class Template(SQLModel, table=True):
+    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    project_id: str = Field(foreign_key="project.id", index=True)
+    type: str = Field(index=True, min_length=1, max_length=32)
+    name: str = Field(min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=2000)
+    position: int = Field(default=0, ge=0)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class TemplateDetail(SQLModel, table=True):
+    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    template_id: str = Field(foreign_key="template.id", index=True)
+    name: str = Field(min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=2000)
+    width: int = Field(default=1200, ge=1)
+    height: int = Field(default=800, ge=1)
+    html: str = Field(default="", max_length=300000)
+    css: str = Field(default="", max_length=300000)
+    js: str | None = Field(default=None, max_length=300000)
+    settings_json: str = Field(default="{}", max_length=100000)
+    parameters_json: str = Field(default="[]", max_length=100000)
+    position: int = Field(default=0, ge=0)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
